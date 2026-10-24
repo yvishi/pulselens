@@ -14,7 +14,10 @@ from pydantic import BaseModel
 
 from pulselens.bundle import _read_jsonl, frame_name
 from pulselens.contracts import (
+    AgentDecision,
+    Challenge,
     ChallengeEvent,
+    CheckResult,
     Decision,
     FrameBatchMeta,
     FrameMeta,
@@ -25,6 +28,7 @@ from pulselens.contracts import (
     SessionState,
     SessionSummary,
 )
+from pulselens.engine import audit
 from pulselens.engine.auth import TokenSigner
 
 Clock = Callable[[], float]  # wall-clock milliseconds
@@ -88,6 +92,7 @@ class SessionStore:
         (folder / "frames").mkdir(parents=True)
         with self.lock(session_id):
             self._write_json(folder / "session.json", session)
+            audit.append(folder, "session.created", session)
         token = self.signer.customer_token(session_id)
         return SessionCreated(
             session_id=session_id,
@@ -137,7 +142,7 @@ class SessionStore:
     def save_model(self, session_id: str, name: str, model: BaseModel) -> None:
         """e.g. name "plan" → plan.json."""
         with self.lock(session_id):
-            (self.path(session_id) / f"{name}.json").write_text(model.model_dump_json(), encoding="utf-8")
+            self._write_text(self.path(session_id) / f"{name}.json", model.model_dump_json())
 
     def save_once(self, session_id: str, name: str, model: BaseModel) -> bool:
         """Writes name.json only if it does not exist yet (single use under concurrency). False if it existed."""
@@ -146,6 +151,32 @@ class SessionStore:
                 return False
             self.save_model(session_id, name, model)
             return True
+
+    def issue_challenge(self, session_id: str, challenge: Challenge) -> bool:
+        """Single use under concurrency; audits the issue."""
+        with self.lock(session_id):
+            if not self.save_once(session_id, "challenge", challenge):
+                return False
+            audit.append(self.path(session_id), "challenge.issued", challenge.model_dump(mode="json"))
+            self.set_state(session_id, "capturing")
+            return True
+
+    def save_analysis(self, session_id: str, results: list[CheckResult], decision: Decision) -> None:
+        """results.json and decision.json (atomic writes), their audit entries, then state "done", under the lock."""
+        folder = self.path(session_id)
+        with self.lock(session_id):
+            results_json = json.dumps([r.model_dump(mode="json") for r in results])
+            self._write_text(folder / "results.json", results_json)
+            self._write_text(folder / "decision.json", decision.model_dump_json())
+            audit.append(folder, "analysis.done", results_json.encode())
+            audit.append(folder, "decision.made", decision.model_dump(mode="json"))
+            self.set_state(session_id, "done")
+
+    def record_agent(self, session_id: str, decision: AgentDecision) -> None:
+        """agent.json (atomic) and its audit entry, under the lock."""
+        with self.lock(session_id):
+            self.save_model(session_id, "agent", decision)
+            audit.append(self.path(session_id), "agent.action", decision.model_dump(mode="json"))
 
     def has(self, session_id: str, name: str) -> bool:
         return (self.path(session_id) / f"{name}.json").exists()
@@ -203,11 +234,16 @@ class SessionStore:
                 lines.append({**frame.model_dump(), "batch_seq": meta.batch_seq, "received_at_ms": received})
             with (folder / "frames.jsonl").open("a", encoding="utf-8") as f:
                 f.writelines(json.dumps(line) + "\n" for line in lines)
+            audit.append(folder, "frames.batch", b"".join(jpegs) + meta.model_dump_json().encode())
             return True
 
     def append_events(self, session_id: str, events: list[ChallengeEvent]) -> None:
-        with self.lock(session_id), (self.path(session_id) / "events.jsonl").open("a", encoding="utf-8") as f:
-            f.writelines(e.model_dump_json() + "\n" for e in events)
+        text = "".join(e.model_dump_json() + "\n" for e in events)
+        folder = self.path(session_id)
+        with self.lock(session_id):
+            with (folder / "events.jsonl").open("a", encoding="utf-8") as f:
+                f.write(text)
+            audit.append(folder, "events.received", text.encode())
 
     # --- listing ---
 
@@ -238,7 +274,11 @@ class SessionStore:
         return sorted(out, key=lambda x: x.created_at_ms, reverse=True)
 
     @staticmethod
-    def _write_json(path: Path, payload: Any) -> None:
+    def _write_text(path: Path, text: str) -> None:
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(payload), encoding="utf-8")
+        tmp.write_text(text, encoding="utf-8")
         tmp.replace(path)
+
+    @staticmethod
+    def _write_json(path: Path, payload: Any) -> None:
+        SessionStore._write_text(path, json.dumps(payload))

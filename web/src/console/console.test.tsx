@@ -9,11 +9,13 @@ const api = vi.hoisted(() => ({
   postAgentDecision: vi.fn(),
   createSession: vi.fn(),
 }));
+vi.mock("qrcode", () => ({ default: { toCanvas: vi.fn().mockResolvedValue(undefined) } }));
 vi.mock("../api/client", async (orig) => ({ ...(await orig<typeof import("../api/client")>()), ...api }));
 
 const { ApiError } = await import("../api/client");
-const { ConsoleList } = await import("./ConsoleList");
+const { ConsoleList, visibleRows } = await import("./ConsoleList");
 const { ConsoleSession } = await import("./ConsoleSession");
+const { FamilyCard } = await import("./FamilyCard");
 const { pickEvidenceFrames } = await import("./EvidenceFrames");
 const { alignSeries } = await import("./CheckPlot");
 
@@ -167,11 +169,13 @@ describe("ConsoleSession", () => {
     api.getResult.mockResolvedValue(REPORT);
     api.postAgentDecision.mockResolvedValue(undefined);
     api.createSession.mockResolvedValue({ customer_url: "/customer/next?t=tok" });
-    at("/console/d79105c5121a3cb3");
+    const { container } = at("/console/d79105c5121a3cb3");
     const reverify = await screen.findByRole("button", { name: "Re-verify" });
     await act(async () => fireEvent.click(reverify));
     expect(api.createSession).toHaveBeenCalledWith({ product: "instant_loan", previous_session_id: "d79105c5121a3cb3" });
     expect((await screen.findByRole("link", { name: /customer\/next/ })).getAttribute("href")).toContain("/customer/next?t=tok");
+    expect(container.querySelector(".next-link canvas")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Copy link" })).toBeTruthy();
   });
 
   it("keeps the actions closed until a decision exists", async () => {
@@ -179,6 +183,15 @@ describe("ConsoleSession", () => {
     at("/console/d79105c5121a3cb3");
     expect((await screen.findByRole("button", { name: "Approve" })).hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("region", { name: "Outcome" }).textContent).toContain("Analysing");
+  });
+});
+
+describe("FamilyCard", () => {
+  it("says Analysing… and invents no state while there is no summary", () => {
+    render(<FamilyCard family="B" summary={null} results={[]} />);
+    const chip = screen.getByText("Analysing…");
+    expect(chip.className).toContain("state-pending");
+    expect(screen.getByRole("region", { name: "Family B: Sensor and stream" }).className).toContain("family-pending");
   });
 });
 
@@ -196,5 +209,56 @@ describe("helpers", () => {
     const { names, data } = alignSeries({ kind: "echo", series: { face: [[0, 1], [10, 2]], neck: [[10, 3]] } });
     expect(names).toEqual(["face", "neck"]);
     expect(data).toEqual([[0, 10], [1, 2], [null, 3]]);
+  });
+});
+
+describe("visibleRows", () => {
+  const row = (ms: number): SessionSummary => ({
+    session_id: `s${ms}`, created_at_ms: ms, product: "savings_account", attempt: 1, state: "done", mode: null, outcome: null, label_kind: null,
+  });
+  const rows = [row(500), row(1000), row(1500)];
+
+  it("returns all rows when cutoff is null", () => {
+    expect(visibleRows(rows, null)).toHaveLength(3);
+  });
+
+  it("keeps only rows strictly newer than the cutoff", () => {
+    expect(visibleRows(rows, 1000)).toEqual([row(1500)]);
+  });
+});
+
+describe("ConsoleList reset demo", () => {
+  const row = (id: string, ms: number): SessionSummary => ({
+    session_id: id, created_at_ms: ms, product: "savings_account", attempt: 1, state: "done", mode: null, outcome: null, label_kind: null,
+  });
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.setItem("pulselens.agent_passcode", "pc");
+    api.listSessions.mockResolvedValue([row("old1", 1000), row("old2", 2000)]);
+  });
+
+  it("reset hides existing rows, show all brings them back", async () => {
+    at("/console");
+    await screen.findByRole("table", { name: "Sessions" });
+    fireEvent.click(screen.getByRole("button", { name: "Reset demo" }));
+    expect(await screen.findByText("No sessions yet.")).toBeTruthy();
+    expect(localStorage.getItem("pulselens.reset_after_ms")).toBe("2000");
+    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    const table = await screen.findByRole("table", { name: "Sessions" });
+    expect(within(table).getByRole("link", { name: "old1" })).toBeTruthy();
+    expect(within(table).getByRole("link", { name: "old2" })).toBeTruthy();
+    expect(localStorage.getItem("pulselens.reset_after_ms")).toBeNull();
+  });
+
+  it("reset survives a re-render", async () => {
+    const first = at("/console");
+    await screen.findByRole("table", { name: "Sessions" });
+    fireEvent.click(screen.getByRole("button", { name: "Reset demo" }));
+    expect(await screen.findByText("No sessions yet.")).toBeTruthy();
+    first.unmount();
+    at("/console");
+    expect(await screen.findByText("No sessions yet.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show all" })).toBeTruthy();
   });
 });
