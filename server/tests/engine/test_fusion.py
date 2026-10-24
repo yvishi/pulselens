@@ -175,3 +175,46 @@ def test_customer_waits_until_done() -> None:
     for state in ("created", "preflight", "capturing", "analysing", "expired"):
         assert customer_message(state, _decision("PASS", None)).message == "please_wait"
     assert customer_message("done", None).message == "please_wait"
+
+
+def test_static_replay_turn_not_performed_fails_invariant() -> None:
+    # Static replay with no movement: turn.follow and turn.identity both abstain
+    results = [
+        r("B"),
+        r("C", "abstain", codes=["light.no_echo"]),
+        turn("abstain", codes=["turn.not_performed"]),
+        r("D", "abstain", codes=["turn.not_performed"], check_id="turn.identity", group="identity"),
+        r("D", "abstain", check_id="visual.sbi", codes=["visual.model_missing"], voting=False),
+    ]
+    d = fuse(results, plan(), 1, decided_at_ms=0)
+    assert d.outcome == "RETRY_STEP_UP"
+    assert d.step_up == "fresh_challenge"
+    assert d.reasons[0] == REASON_TEXT["fusion.challenge_not_done"]
+
+
+def test_turn_identity_alone_never_compensates_for_unverified_turn() -> None:
+    # Even if turn.identity claimed usable, lack of verified turn.follow blocks PASS
+    results = [
+        r("B"),
+        r("C", "abstain", codes=["light.weak_face_echo"]),
+        turn("abstain", codes=["quality.low_fps"]),
+        r("D", check_id="turn.identity", group="identity", status="usable"),
+    ]
+    d = fuse(results, plan(), 1, decided_at_ms=0)
+    assert d.outcome == "RETRY_STEP_UP"
+    assert d.outcome != "PASS"
+    assert d.reasons[0] == REASON_TEXT["fusion.liveness_not_shown"]
+
+
+def test_genuine_b_plus_d_passes_when_c_abstains() -> None:
+    results = [
+        r("B"),
+        r("C", "abstain", codes=["light.weak_face_echo"]),
+        turn(),
+        r("D", check_id="turn.identity", group="identity"),
+        r("D", "abstain", check_id="visual.sbi", codes=["visual.model_missing"], voting=False),
+    ]
+    d = fuse(results, plan(), 1, decided_at_ms=0)
+    assert d.outcome == "PASS"
+    assert d.step_up is None
+

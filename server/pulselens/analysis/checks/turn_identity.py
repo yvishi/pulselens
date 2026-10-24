@@ -55,7 +55,14 @@ def run(ctx: AnalysisContext) -> list[CheckResult]:
     yaw0 = float(np.median(yaw[pre]))
     away = np.abs(yaw - yaw0)
     in_turn = seen & (t >= painted) & (t <= ended)
-    t_peak = float(t[in_turn][np.argmax(away[in_turn])]) if in_turn.any() else ended
+    still_deg = float(ctx.thresholds.param(SPEC.check_id, "still_deg"))
+    peak_away = float(np.max(away[in_turn])) if in_turn.any() else 0.0
+    if peak_away < still_deg:
+        return [abstain(SPEC, ["turn.not_performed"],
+                        f"The head moved at most {peak_away:.0f} degrees during the turn (needs {still_deg:.0f} "
+                        "degrees to establish a turn), so there is no turn to compare the face across.",
+                        features={"peak_away_deg": peak_away}, window_id=step.step_id)]
+    t_peak = float(t[in_turn][np.argmax(away[in_turn])])
     frontal = away < float(ctx.thresholds.param(SPEC.check_id, "frontal_deg"))
     before, after = pre & frontal, seen & frontal & (t > t_peak)
     n_before, n_after = int(before.sum()), int(after.sum())

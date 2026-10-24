@@ -57,3 +57,11 @@ def test_no_face_abstains(synth) -> None:
 
 def test_no_turn_step_is_not_run(synth) -> None:
     assert turn_identity.run(synth.context(kind="genuine", turn=None)) == []
+
+
+def test_static_replay_face_without_turn_abstains(synth) -> None:
+    r = _one(synth.context(kind="replay", n_colour=0, turn="left", turn_followed=False))
+    assert r.status == "abstain" and not r.flag and r.reason_codes == ["turn.not_performed"]
+    assert "there is no turn to compare the face across" in r.explanation
+    assert r.features["peak_away_deg"] < 10.0
+
