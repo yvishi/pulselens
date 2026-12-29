@@ -218,3 +218,37 @@ def test_genuine_b_plus_d_passes_when_c_abstains() -> None:
     assert d.outcome == "PASS"
     assert d.step_up is None
 
+
+def test_turn_no_return_blocks_pass() -> None:
+    results = [
+        r("B"),
+        r("C", "abstain", codes=["light.weak_face_echo"]),
+        turn(status="usable", codes=["turn.no_return"]),
+        r("D", check_id="turn.identity", group="identity"),
+    ]
+    d = fuse(results, plan(), 1, decided_at_ms=0)
+    assert d.outcome == "RETRY_STEP_UP"
+    assert d.reasons[0] == REASON_TEXT["fusion.liveness_not_shown"]
+
+
+def test_abstained_family_without_reasons_does_not_emit_hanging_colon() -> None:
+    results = [r("A", "abstain", explanation=""), r("B"), r("C"), r("D")]
+    d = fuse(results, plan(), 1, decided_at_ms=0)
+    for reason in d.reasons:
+        assert not reason.endswith("could not judge: ")
+
+
+def test_duplicate_explanations_are_deduplicated() -> None:
+    results = [
+        r("B"),
+        r("C", "abstain", explanation="Low fps."),
+        r("C", "abstain", group="relative", explanation="Low fps."),
+        turn(),
+        r("D"),
+    ]
+    d = fuse(results, plan(), 1, decided_at_ms=0)
+    c_summary = d.families[2]
+    assert c_summary.reasons == ["Low fps."]
+    assert "Light challenge could not judge: Low fps." in d.reasons
+
+

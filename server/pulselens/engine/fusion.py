@@ -53,12 +53,30 @@ def _summary(family: Family, results: list[CheckResult]) -> FamilySummary:
     usable = [r for r in results if r.status == "usable"]
     flagged = [r for r in usable if r.flag]
     abstained = [r for r in results if r.status == "abstain"]
+
+    if family == "C" and any(r.check_id == "light.response" and r.status == "abstain" for r in results):
+        cascade_codes = {
+            "light.too_few_steps", "light.weak_face_echo", "light.weak_echoes", "quality.low_fps", "quality.no_face"
+        }
+        abstained_exps = [
+            r.explanation for r in abstained
+            if r.explanation and (r.check_id == "light.response" or not set(r.reason_codes).issubset(cascade_codes))
+        ]
+    elif family == "D" and any(r.check_id == "turn.follow" and "turn.not_performed" in r.reason_codes for r in results):
+        abstained_exps = [
+            r.explanation for r in abstained
+            if r.explanation and (r.check_id != "turn.identity" or "turn.not_performed" not in r.reason_codes)
+        ]
+    else:
+        abstained_exps = [r.explanation for r in abstained if r.explanation]
+
+    reasons = [r.explanation for r in flagged if r.explanation] + abstained_exps
     return FamilySummary(
         family=family,
         state=_family_state(results),
         usable_checks=len(usable),
         flagged_checks=len(flagged),
-        reasons=[r.explanation for r in flagged] + [r.explanation for r in abstained],
+        reasons=list(dict.fromkeys(reasons)),
     )
 
 
@@ -77,7 +95,13 @@ TURN, LIGHT = "turn.follow", "light.response"  # the live challenges: a recordin
 
 
 def _verified(results: list[CheckResult], check_id: str) -> bool:
-    return any(r.check_id == check_id and r.status == "usable" and not r.flag for r in results)
+    return any(
+        r.check_id == check_id
+        and r.status == "usable"
+        and not r.flag
+        and "turn.no_return" not in r.reason_codes
+        for r in results
+    )
 
 
 def _turn_skipped(results: list[CheckResult]) -> bool:
@@ -119,12 +143,13 @@ def _reasons(code: str, step_up: StepUp | None, results: list[CheckResult], summ
         reasons.append(reason_text(f"fusion.step_up.{step_up}"))
     reasons += [r.explanation for r in results if r.status == "protocol_error"]
     for s in summaries:
+        if s.family == "A":
+            continue  # Experimental pulse coherence stays in technical details; bank officer sees decision evidence
         if s.state == "flag":
             flags = [r.explanation for r in by_family[s.family] if r.status == "usable" and r.flag]
-            note = " (reported only, not used in the decision)" if s.family == "A" else ""
-            reasons.append(f"{FAMILY_NAMES[s.family]}{note}: {' '.join(flags)}")
-    reasons += [f"{FAMILY_NAMES[s.family]} could not judge: {' '.join(s.reasons)}"
-                for s in summaries if s.state == "abstained"]
+            reasons.append(f"{FAMILY_NAMES[s.family]}: {' '.join(dict.fromkeys(flags))}")
+    reasons += [f"{FAMILY_NAMES[s.family]}: {' '.join(dict.fromkeys(s.reasons))}"
+                for s in summaries if s.family != "A" and s.state == "abstained" and s.reasons]
     return reasons
 
 

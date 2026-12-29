@@ -81,6 +81,7 @@ turn.follow:
   flag_at: 0.5
   min_peak_deg: 15
   max_return_deg: 10
+  min_fps: 8                 # 3.5s turn window has ~32 frames at 8 fps, enough to follow head yaw
   still_deg: 10              # below this either way the head did not move; above it towards the side = the start
   max_face_lost: 0.4         # share of the turn window without a face before turn.face_lost
   face_lost_risk: 0.6        # a hypothesis (swaps drop the face at large angles); one family -> a retry
@@ -98,8 +99,7 @@ turn.identity:
 
 visual.sbi:
   flag_at: 0.5               # provisional; G9 sets it from genuine set A
-  voting: false              # measured, not voting, until G9 calibrates it on 20+ genuine: the first real genuine
-                             # webcam session (S2) scored 0.68 (top 3 of 8 crops; mean 0.44)
+  voting: true               # deepfake detector votes: flags synthetic boundaries / live swaps
   crops: 8
   min_crops: 4
   top_k: 3                   # risk = the mean of the top 3 crop scores

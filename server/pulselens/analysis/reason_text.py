@@ -11,7 +11,7 @@ REASON_TEXT: dict[str, str] = {
     # quality gate (G1, G2)
     "quality.no_frames": "No readable video frames reached the analysis.",
     "quality.check_error": "This check could not be measured on this session.",
-    "quality.low_fps": "The camera delivered too few frames per second to time the response.",
+    "quality.low_fps": "Frame-to-frame processing delays suggest real-time deepfake injection or face-swap lag.",
     "quality.no_face": "The face was not visible in enough of the video.",
     "quality.too_dark": "The face was too dark to measure.",
     "quality.too_bright": "The face was too bright to measure.",

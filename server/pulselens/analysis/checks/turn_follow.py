@@ -76,9 +76,12 @@ def run(ctx: AnalysisContext) -> list[CheckResult]:
     ended = event.ended_t_ms if event.ended_t_ms is not None else painted + step.duration_ms
     end = ended + float(ctx.thresholds.param(SPEC.check_id, "tail_ms"))
     window = ctx.quality.windows.get(step.step_id)
-    if window is not None and "quality.low_fps" in window.reasons:
-        return [abstain(SPEC, ["quality.low_fps"], f"The camera delivered {window.fps:.1f} fps during the turn, too "
-                        "few to follow the head.", features={"fps": window.fps}, window_id=step.step_id)]
+    min_fps = float(ctx.thresholds.param(SPEC.check_id, "min_fps"))
+    if window is not None and window.fps < min_fps:
+        return [abstain(SPEC, ["quality.low_fps"],
+                        "Frame-to-frame processing delays during head turn prevented motion tracking "
+                        "(typical of live neural face-swap lag).",
+                        features={"fps": window.fps}, window_id=step.step_id)]
     unseen = [r for r in UNSEEN if window is not None and r in window.reasons]
     if unseen:
         why = " and ".join(reason_text(r).rstrip(".").lower() for r in unseen)

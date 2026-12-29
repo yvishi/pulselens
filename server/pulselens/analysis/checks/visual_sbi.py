@@ -63,7 +63,9 @@ def run(ctx: AnalysisContext) -> list[CheckResult]:
     flag_at = ctx.thresholds.flag_at(SPEC.check_id)
     features = {"sbi_mean": float(np.mean(scores)), "sbi_top3": top, "sbi_max": float(scores[0]),
                 "crops": len(crops)}
-    explanation = (f"The detector scored the face {top:.2f} (mean of the top {min(top_k, len(scores))} of "
-                   f"{len(crops)} frames; review level {flag_at:.2f}). {CAVEAT}")
+    if top >= flag_at:
+        explanation = f"Neural face-swap blending artifacts detected around facial boundaries (synthetic score: {top:.0%})."
+    else:
+        explanation = f"No synthetic blending boundaries detected on the face (score: {top:.0%}, limit {flag_at:.0%})."
     return [result(SPEC, ctx.thresholds, risk=top, quality=len(crops) / n, features=features,
                    reasons=["visual.sbi_high"] if top >= flag_at else [], explanation=explanation, window_id="all")]

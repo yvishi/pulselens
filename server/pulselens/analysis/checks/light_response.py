@@ -143,8 +143,9 @@ def run(ctx: AnalysisContext) -> list[CheckResult]:
     faint_z = faint_echo_z(steps)
     if len(valid) < min_steps:
         window_reasons = sorted({r for s in poor for r in s.window_reasons})
+        noisy_n = sum(s.unclear == "noisy" for s in judged)
         why = "".join(f"; {n} {what}" for n, what in (
-            (sum(s.unclear == "noisy" for s in judged), "were too noisy to tell an echo from silence"),
+            (noisy_n, f"{'was' if noisy_n == 1 else 'were'} too noisy to tell an echo from silence"),
             (sum(s.unclear == "faint" for s in judged), "answered too faintly to time (weak light, not silence)"),
             (sum(s.unclear == "weak_colour" for s in judged), "changed too little to read the colour"),
         ) if n)
